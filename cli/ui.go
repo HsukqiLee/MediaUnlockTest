@@ -2,7 +2,10 @@ package main
 
 import (
 	core "MediaUnlockTest/pkg/core"
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -422,12 +425,43 @@ func stopProgressUpdater() {
 func ShowCounts() {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://unlock.icmp.ing/api/stats", nil)
+	challengeReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://unlock.icmp.ing/api/stats/challenge", nil)
 	if err != nil {
 		return
 	}
 	client := &http.Client{Timeout: 6 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := client.Do(challengeReq)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
+	var challenge struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&challenge); err != nil || challenge.Token == "" {
+		return
+	}
+	nonceBytes := make([]byte, 16)
+	if _, err := rand.Read(nonceBytes); err != nil {
+		return
+	}
+	postBody, err := json.Marshal(struct {
+		Token string `json:"token"`
+		Nonce string `json:"nonce"`
+	}{challenge.Token, base64.RawURLEncoding.EncodeToString(nonceBytes)})
+	if err != nil {
+		return
+	}
+	postReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://unlock.icmp.ing/api/stats", bytes.NewReader(postBody))
+	if err != nil {
+		return
+	}
+	postReq.Header.Set("Content-Type", "application/json")
+	resp.Body.Close()
+	resp, err = client.Do(postReq)
 	if err != nil {
 		return
 	}

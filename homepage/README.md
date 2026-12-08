@@ -11,12 +11,18 @@ Create a Cloudflare KV namespace and bind it to the Worker as:
 STATS_KV
 ```
 
-`POST /api/stats` then records one run per Cloudflare client IP per UTC day.
-The Worker stores only a SHA-256 digest of the client IP. It also applies an
-hourly per-IP gate, so repeated requests do not continuously write counters.
+Create a secret named `STATS_SIGNING_SECRET` as well. The CLI first obtains a
+short-lived challenge from `GET /api/stats/challenge`, then submits a fresh
+random nonce to `POST /api/stats`. The HMAC challenge binds the request to the
+client IP and expires after two minutes; the nonce is stored once and rejects
+replays. Every fresh nonce counts as a run, including repeated runs from the
+same IP on the same day. A per-IP hourly limit of 120 accepted runs remains as
+an abuse safeguard.
 
 The endpoint returns JSON containing `day`, `month`, and `total` counters. It
-returns `503` when the KV binding is missing and `405` for non-POST requests.
+returns `503` when the KV or signing-secret binding is missing and `405` for
+wrong methods. Reusing a nonce returns `409`; exceeding the hourly limit
+returns `429`.
 The CLI treats both cases as a non-fatal statistics failure.
 
 ## Notes

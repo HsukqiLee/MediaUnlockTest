@@ -27,6 +27,10 @@ export default {
       });
     }
 
+    if (pathname === '/api/stats/challenge') {
+      return issueStatsChallenge(request, env);
+    }
+
     if (pathname === '/api/stats') {
       return handleStats(request, env);
     }
@@ -61,35 +65,67 @@ export default {
   }
 };
 
-async function handleStats(request, env) {
-  if (request.method !== 'POST' || !env.STATS_KV) {
-    return new Response('', { status: env.STATS_KV ? 405 : 503 });
+async function issueStatsChallenge(request, env) {
+  if (request.method !== 'GET' || !env.STATS_KV || !env.STATS_SIGNING_SECRET) {
+    return new Response('', { status: env.STATS_KV && env.STATS_SIGNING_SECRET ? 405 : 503 });
   }
 
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  const expires = Math.floor(Date.now() / 1000) + 120;
+  const payload = `${expires}.${await sha256(ip)}`;
+  const token = `${base64url(payload)}.${base64url(await hmac(payload, env.STATS_SIGNING_SECRET))}`;
+  return new Response(JSON.stringify({ token, expires }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
+  });
+}
+
+async function handleStats(request, env) {
+  if (request.method !== 'POST' || !env.STATS_KV || !env.STATS_SIGNING_SECRET) {
+    return new Response('', { status: env.STATS_KV && env.STATS_SIGNING_SECRET ? 405 : 503 });
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return new Response('', { status: 400 });
+  }
+  if (typeof body?.token !== 'string' || typeof body?.nonce !== 'string' || !/^[A-Za-z0-9_-]{22,128}$/.test(body.nonce)) {
+    return new Response('', { status: 400 });
+  }
+
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  const fingerprint = await sha256(ip);
+  const parts = body.token.split('.');
+  if (parts.length !== 2) return new Response('', { status: 401 });
+  const payload = decodeBase64url(parts[0]);
+  if (!payload) return new Response('', { status: 401 });
+  const [expiresText, tokenFingerprint] = payload.split('.');
+  const expires = Number.parseInt(expiresText, 10);
+  if (!Number.isSafeInteger(expires) || expires < Math.floor(Date.now() / 1000) || tokenFingerprint !== fingerprint ||
+      !constantTimeEqual(parts[1], base64url(await hmac(payload, env.STATS_SIGNING_SECRET)))) {
+    return new Response('', { status: 401 });
+  }
+
+  // The nonce is the replay barrier. A fresh nonce represents a fresh run,
+  // including repeated runs from the same IP on the same day.
+  const nonceKey = `stats:nonce:${fingerprint}:${body.nonce}`;
+  if (await env.STATS_KV.get(nonceKey)) return new Response('', { status: 409 });
+  await env.STATS_KV.put(nonceKey, '1', { expirationTtl: 172800 });
+
+  const hour = new Date().toISOString().slice(0, 13);
+  const rateKey = `stats:rate:${hour}:${fingerprint}`;
+  const rate = Number.parseInt((await env.STATS_KV.get(rateKey)) || '0', 10);
+  if (rate >= 120) return new Response('', { status: 429 });
+  await env.STATS_KV.put(rateKey, String(rate + 1), { expirationTtl: 7200 });
+
   const now = new Date();
   const day = now.toISOString().slice(0, 10);
   const month = day.slice(0, 7);
-  // Use only Cloudflare's client IP for the abuse key. User-Agent is fully
-  // controlled by callers and would make it trivial to bypass the quota.
-  const fingerprint = await sha256(ip);
-
-  // A client may report once per day. The hourly gate also prevents a bot
-  // from creating excessive KV reads/writes before the daily marker exists.
-  const hour = now.toISOString().slice(0, 13);
-  const rateKey = `stats:rate:${hour}:${fingerprint}`;
-  if (await env.STATS_KV.get(rateKey)) {
-    return statsResponse(env.STATS_KV, day, month);
-  }
-  await env.STATS_KV.put(rateKey, '1', { expirationTtl: 7200 });
-
-  const seenKey = `stats:seen:${day}:${fingerprint}`;
-  if (!(await env.STATS_KV.get(seenKey))) {
-    await env.STATS_KV.put(seenKey, '1', { expirationTtl: 172800 });
-    await increment(env.STATS_KV, `stats:day:${day}`);
-    await increment(env.STATS_KV, `stats:month:${month}`);
-    await increment(env.STATS_KV, 'stats:total');
-  }
+  await increment(env.STATS_KV, `stats:day:${day}`);
+  await increment(env.STATS_KV, `stats:month:${month}`);
+  await increment(env.STATS_KV, 'stats:total');
 
   return statsResponse(env.STATS_KV, day, month);
 }
@@ -124,6 +160,35 @@ async function sha256(value) {
   const data = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest('SHA-256', data);
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function hmac(value, secret) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(value)));
+}
+
+function base64url(value) {
+  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeBase64url(value) {
+  try {
+    const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4));
+    return new TextDecoder().decode(Uint8Array.from(binary, char => char.charCodeAt(0)));
+  } catch {
+    return null;
+  }
+}
+
+function constantTimeEqual(left, right) {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let i = 0; i < left.length; i++) difference |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return difference === 0;
 }
 
 async function getLatestVersion(repo, token, fallbackVer) {
