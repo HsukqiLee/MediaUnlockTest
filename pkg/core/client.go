@@ -39,11 +39,18 @@ func buildClientOptions(disableIPv4, disableIPv6 bool) []tls_client.HttpClientOp
 			return http.ErrUseLastResponse
 		}),
 	}
-	if disableIPv4 {
-		options = append(options, tls_client.WithDisableIPV4())
-	}
-	if disableIPv6 {
-		options = append(options, tls_client.WithDisableIPV6())
+	// IP-family restrictions apply to direct destination connections. When a
+	// proxy is configured, tls-client applies these options to the connection
+	// to the proxy as well. That makes an IPv4 proxy such as 127.0.0.1
+	// unreachable from IPv6 mode (and vice versa), while the proxy is the
+	// component that chooses the remote destination's address family.
+	if SocksProxy == "" && HTTPProxy == "" {
+		if disableIPv4 {
+			options = append(options, tls_client.WithDisableIPV4())
+		}
+		if disableIPv6 {
+			options = append(options, tls_client.WithDisableIPV6())
+		}
 	}
 	if SocksProxy != "" {
 		options = append(options, tls_client.WithProxyUrl(SocksProxy))
