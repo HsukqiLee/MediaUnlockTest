@@ -39,6 +39,10 @@ type UpdateConfig struct {
 	JustCheck       bool
 }
 
+const updateRequestTimeout = 10 * time.Second
+
+var updateHTTPClient = &http.Client{Timeout: updateRequestTimeout}
+
 type Downloader struct {
 	io.Reader
 	Total   uint64
@@ -90,7 +94,7 @@ func CheckUpdate(cfg UpdateConfig) bool {
 		}
 	}
 
-	resp, err := http.Get(cfg.VersionURL)
+	resp, err := updateHTTPClient.Get(cfg.VersionURL)
 	if err != nil {
 		log.Println("[ERR] 获取版本信息时出错:", err)
 		return false
@@ -132,7 +136,7 @@ func CheckUpdate(cfg UpdateConfig) bool {
 
 		if cfg.JustCheck {
 			notesURL := "https://unlock.icmp.ing/api/release-notes"
-			if resp, err := http.Get(notesURL); err == nil {
+			if resp, err := updateHTTPClient.Get(notesURL); err == nil {
 				if b, err := io.ReadAll(resp.Body); err == nil && len(b) > 0 {
 					printReleaseNotes(string(b))
 				}
@@ -156,7 +160,7 @@ func CheckUpdate(cfg UpdateConfig) bool {
 			log.Println("下载", cfg.AppName, "中 ...")
 		}
 		url := cfg.BinaryURLPrefix + "_" + OS + "_" + ARCH
-		resp, err = http.Get(url)
+		resp, err = updateHTTPClient.Get(url)
 		if err != nil {
 			log.Println("[ERR] 下载时出错:", err)
 			return false
@@ -197,7 +201,7 @@ func CheckUpdate(cfg UpdateConfig) bool {
 			url += ".exe"
 		}
 
-		resp, err = http.Get(url)
+		resp, err = updateHTTPClient.Get(url)
 		if err != nil {
 			log.Println("[ERR] 下载时出错:", err)
 			return false
@@ -232,7 +236,7 @@ func CheckUpdate(cfg UpdateConfig) bool {
 	if !cfg.Silent {
 		fmt.Println("[OK]", cfg.AppName, "更新成功")
 		notesURL := "https://unlock.icmp.ing/api/release-notes"
-		if resp, err := http.Get(notesURL); err == nil {
+		if resp, err := updateHTTPClient.Get(notesURL); err == nil {
 			if b, err := io.ReadAll(resp.Body); err == nil && len(b) > 0 {
 				printReleaseNotes(string(b))
 			}

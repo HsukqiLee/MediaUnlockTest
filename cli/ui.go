@@ -419,7 +419,8 @@ func stopProgressUpdater() {
 }
 
 func ShowCounts() {
-	resp, err := http.Get("https://unlock.moe/count.php")
+	client := &http.Client{Timeout: 6 * time.Second}
+	resp, err := client.Get("https://unlock.moe/count.php")
 	if err != nil {
 		return
 	}
