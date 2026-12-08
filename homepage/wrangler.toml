@@ -1,0 +1,8 @@
+name = "media-unlock-test"
+compatibility_date = "2026-12-08"
+pages_build_output_dir = "."
+
+[[kv_namespaces]]
+binding = "STATS_KV"
+id = "cefe40a8c6a24ee6aeeb3d8b2b0bc7ac"
+

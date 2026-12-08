@@ -3,6 +3,7 @@ package main
 import (
 	core "MediaUnlockTest/pkg/core"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -419,20 +420,35 @@ func stopProgressUpdater() {
 }
 
 func ShowCounts() {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://unlock.icmp.ing/api/stats", nil)
+	if err != nil {
+		return
+	}
 	client := &http.Client{Timeout: 6 * time.Second}
-	resp, err := client.Get("https://unlock.moe/count.php")
+	resp, err := client.Do(req)
 	if err != nil {
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
 
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return
 	}
-	s := strings.Split(string(b), " ")
-	d, m, t := s[0], s[1], s[3]
-	fmt.Printf("当天运行共%s次, 本月运行共%s次, 共计运行%s次\n", core.SkyBlue(d), core.Yellow(m), core.Green(t))
+	var counts struct {
+		Day   int `json:"day"`
+		Month int `json:"month"`
+		Total int `json:"total"`
+	}
+	if err := json.Unmarshal(b, &counts); err != nil {
+		return
+	}
+	fmt.Printf("当天运行共%s次, 本月运行共%s次, 共计运行%s次\n", core.SkyBlue(strconv.Itoa(counts.Day)), core.Yellow(strconv.Itoa(counts.Month)), core.Green(strconv.Itoa(counts.Total)))
 }
 
 func ShowAD() {

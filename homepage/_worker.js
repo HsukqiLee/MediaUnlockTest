@@ -27,6 +27,10 @@ export default {
       });
     }
 
+    if (pathname === '/api/stats') {
+      return handleStats(request, env);
+    }
+
     if (pathname.startsWith('/test/latest/version') || pathname.startsWith('/monitor/latest/version')) {
       const latestVersion = await getLatestVersion(repo, token, fallbackVer);
       return new Response(latestVersion.trim(), { status: 200 });
@@ -56,6 +60,71 @@ export default {
     return env.ASSETS.fetch(request);
   }
 };
+
+async function handleStats(request, env) {
+  if (request.method !== 'POST' || !env.STATS_KV) {
+    return new Response('', { status: env.STATS_KV ? 405 : 503 });
+  }
+
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  const now = new Date();
+  const day = now.toISOString().slice(0, 10);
+  const month = day.slice(0, 7);
+  // Use only Cloudflare's client IP for the abuse key. User-Agent is fully
+  // controlled by callers and would make it trivial to bypass the quota.
+  const fingerprint = await sha256(ip);
+
+  // A client may report once per day. The hourly gate also prevents a bot
+  // from creating excessive KV reads/writes before the daily marker exists.
+  const hour = now.toISOString().slice(0, 13);
+  const rateKey = `stats:rate:${hour}:${fingerprint}`;
+  if (await env.STATS_KV.get(rateKey)) {
+    return statsResponse(env.STATS_KV, day, month);
+  }
+  await env.STATS_KV.put(rateKey, '1', { expirationTtl: 7200 });
+
+  const seenKey = `stats:seen:${day}:${fingerprint}`;
+  if (!(await env.STATS_KV.get(seenKey))) {
+    await env.STATS_KV.put(seenKey, '1', { expirationTtl: 172800 });
+    await increment(env.STATS_KV, `stats:day:${day}`);
+    await increment(env.STATS_KV, `stats:month:${month}`);
+    await increment(env.STATS_KV, 'stats:total');
+  }
+
+  return statsResponse(env.STATS_KV, day, month);
+}
+
+async function increment(kv, key) {
+  const current = Number.parseInt((await kv.get(key)) || '0', 10);
+  const value = String(Number.isFinite(current) ? current + 1 : 1);
+  if (key === 'stats:total') {
+    await kv.put(key, value);
+  } else {
+    await kv.put(key, value, { expirationTtl: 400 * 24 * 60 * 60 });
+  }
+}
+
+async function statsResponse(kv, day, month) {
+  const [daily, monthly, total] = await Promise.all([
+    kv.get(`stats:day:${day}`),
+    kv.get(`stats:month:${month}`),
+    kv.get('stats:total')
+  ]);
+  return new Response(JSON.stringify({
+    day: Number.parseInt(daily || '0', 10),
+    month: Number.parseInt(monthly || '0', 10),
+    total: Number.parseInt(total || '0', 10)
+  }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
+  });
+}
+
+async function sha256(value) {
+  const data = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
 
 async function getLatestVersion(repo, token, fallbackVer) {
   const headers = {
