@@ -4,7 +4,7 @@ export default {
     const { pathname } = url;
 
     const repo = env.REPO || 'HsukqiLee/MediaUnlockTest';
-    const fallbackVer = env.FALLBACK_VERSION || 'v1.9.11-1797650756';
+    const fallbackVer = env.FALLBACK_VERSION || 'v1.9.11-1797650968';
     const token = env.GITHUB_TOKEN || '';
 
     if (pathname === '/api/ip-info') {
