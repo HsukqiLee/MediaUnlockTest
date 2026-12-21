@@ -3,7 +3,7 @@ module MediaUnlockTest
 go 1.27
 
 require (
-	github.com/bogdanfinn/fhttp v0.7.3
+	github.com/bogdanfinn/fhttp v0.7.4
 	github.com/bogdanfinn/tls-client v1.18.1
 	github.com/charmbracelet/glamour v1.0.1
 	github.com/fatih/color v1.19.0
@@ -25,7 +25,7 @@ require (
 	github.com/bdandy/go-socks4 v1.2.3 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bogdanfinn/quic-go-utls v1.0.13-utls // indirect
-	github.com/bogdanfinn/utls v1.8.2-barnius // indirect
+	github.com/bogdanfinn/utls v1.8.3-barnius // indirect
 	github.com/bogdanfinn/websocket v1.5.9-barnius // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/charmbracelet/colorprofile v0.2.3-0.20250311203215-f60798e515dc // indirect
