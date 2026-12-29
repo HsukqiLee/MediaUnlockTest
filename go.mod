@@ -3,7 +3,7 @@ module MediaUnlockTest
 go 1.27
 
 require (
-	github.com/bogdanfinn/fhttp v0.7.4
+	github.com/bogdanfinn/fhttp v0.7.5
 	github.com/bogdanfinn/tls-client v1.18.1
 	github.com/charmbracelet/glamour v1.0.1
 	github.com/fatih/color v1.19.0
